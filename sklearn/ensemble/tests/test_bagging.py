@@ -838,6 +838,30 @@ def test_oob_score_removed_on_warm_start():
         getattr(clf, "oob_score_")
 
 
+@pytest.mark.parametrize("n_classes", [2, 3])
+def test_oob_score_missing_classes(n_classes):
+    # A one-neighbor classifier assigns its entire vote to its predicted class.
+    X = np.arange(8).reshape(-1, 1)
+    y = np.arange(8) % n_classes
+    clf = BaggingClassifier(
+        KNeighborsClassifier(n_neighbors=1, algorithm="kd_tree"),
+        n_estimators=20,
+        max_samples=2,
+        oob_score=True,
+        random_state=0,
+    ).fit(X, y)
+
+    votes = np.zeros((len(y), n_classes))
+    for estimator, samples in zip(clf.estimators_, clf.estimators_samples_):
+        oob = np.setdiff1d(np.arange(len(y)), samples)
+        votes[oob, estimator.predict(X[oob])] += 1
+
+    assert_allclose(
+        clf.oob_decision_function_, votes / votes.sum(axis=1, keepdims=True)
+    )
+    assert clf.oob_score_ == np.mean(votes.argmax(axis=1) == y)
+
+
 def test_oob_score_consistency():
     # Make sure OOB scores are identical when random_state, estimator, and
     # training data are fixed and fitting is done twice

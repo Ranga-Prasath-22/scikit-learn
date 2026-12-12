@@ -897,9 +897,13 @@ class BaggingClassifier(ClassifierMixin, BaseBagging):
             mask = ~indices_to_mask(samples, n_samples)
 
             if hasattr(estimator, "predict_proba"):
-                predictions[mask, :] += estimator.predict_proba(
-                    (X[mask, :])[:, features]
-                )
+                # A bootstrap sample can omit classes. Only add probabilities
+                # to the columns represented by this estimator.
+                proba = estimator.predict_proba((X[mask, :])[:, features])
+                if len(estimator.classes_) == n_classes_:
+                    predictions[mask, :] += proba
+                else:
+                    predictions[np.ix_(mask, estimator.classes_)] += proba
 
             else:
                 p = estimator.predict((X[mask, :])[:, features])
