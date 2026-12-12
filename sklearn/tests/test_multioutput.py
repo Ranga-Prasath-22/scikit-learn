@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from joblib import cpu_count
 
-from sklearn import datasets
+from sklearn import config_context, datasets
 from sklearn.base import ClassifierMixin, clone
 from sklearn.datasets import (
     load_linnerud,
@@ -791,6 +791,38 @@ def test_classifier_chain_tuple_invalid_order():
 
     with pytest.raises(ValueError, match="invalid order"):
         chain.fit(X, y)
+
+
+@pytest.mark.parametrize("routing", [False, True])
+def test_regressor_chain_cv_sample_weight(routing):
+    X = np.zeros((5, 1))
+    Y = np.array([[0, 0], [0, 0], [5.99, 0], [2, 2], [2, 2]])
+    weights = np.array([1, 1, 0, 1, 1])
+    with config_context(enable_metadata_routing=routing):
+        estimator = LinearRegression()
+        if routing:
+            estimator.set_fit_request(sample_weight="weights")
+        params = {"weights" if routing else "sample_weight": weights}
+        chain = RegressorChain(estimator, cv=2).fit(X, Y, **params)
+
+    # The weighted fold means are 2 and 0. The second model learns 2 - x,
+    # where x is the prediction of the first model (1 on the full data).
+    assert_array_almost_equal(chain.predict([[0]]), [[1, 1]])
+
+
+def test_classifier_chain_cv_sample_weight():
+    X = np.zeros((8, 1))
+    Y = np.array([[0, 0], [0, 0], [1, 1], [1, 1]] * 2)
+    weights = np.array([11, 11, 1, 1, 1, 1, 10, 10])
+    with config_context(enable_metadata_routing=True):
+        tree = DecisionTreeClassifier(random_state=0).set_fit_request(
+            sample_weight=True
+        )
+        chain = ClassifierChain(tree, cv=2).fit(X, Y, sample_weight=weights)
+
+    # The opposite folds predict 1 and 0, respectively. The full-data model
+    # predicts 0, so the next model uses the second fold's weighted majority.
+    assert_array_equal(chain.predict([[0]]), [[0, 1]])
 
 
 def test_classifier_chain_verbose(capsys):
