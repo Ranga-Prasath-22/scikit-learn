@@ -40,6 +40,7 @@ from sklearn.metrics import (
     f1_score,
     mean_poisson_deviance,
     mean_squared_error,
+    recall_score,
 )
 from sklearn.model_selection import GridSearchCV, cross_val_score, train_test_split
 from sklearn.svm import LinearSVC
@@ -461,6 +462,40 @@ def test_unfitted_feature_importances(name):
     )
     with pytest.raises(NotFittedError, match=err_msg):
         getattr(FOREST_ESTIMATORS[name](), "feature_importances_")
+
+
+@pytest.mark.parametrize("ForestClassifier", FOREST_CLASSIFIERS.values())
+def test_oob_recall_original_labels(ForestClassifier):
+    # All trees predict class 2. Its encoded index 1 is the requested positive
+    # label, so scoring the encoded targets would report perfect recall.
+    X = np.zeros((40, 1))
+    y = np.array([1] * 4 + [2] * 36)
+    clf = ForestClassifier(bootstrap=True, oob_score=recall_score, random_state=0)
+    clf.fit(X, y)
+    pred = clf.classes_[clf.oob_decision_function_.argmax(axis=1)]
+    assert_array_equal(pred, np.full_like(y, 2))
+    assert clf.oob_score_ == recall_score(y, pred) == 0
+
+
+@pytest.mark.parametrize(
+    "Forest",
+    [
+        RandomForestClassifier,
+        ExtraTreesClassifier,
+        RandomForestRegressor,
+        ExtraTreesRegressor,
+    ],
+)
+def test_oob_callable_single_output_shape(Forest):
+    y = np.repeat([0, 1], 20)
+
+    def score(y_true, y_pred):
+        assert y_true.shape == y_pred.shape == y.shape
+        return np.mean(y_true == y_pred)
+
+    forest = Forest(bootstrap=True, oob_score=score, random_state=0)
+    forest.fit(y[:, None], y)
+    assert forest.oob_score_ == 1
 
 
 @pytest.mark.parametrize("ForestClassifier", FOREST_CLASSIFIERS.values())

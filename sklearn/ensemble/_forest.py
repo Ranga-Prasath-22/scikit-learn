@@ -346,6 +346,9 @@ class BaseForest(
 
         self._n_samples, self.n_outputs_ = y.shape
 
+        # Custom OOB metrics expect the original targets, not class indices.
+        if callable(self.oob_score):
+            y_oob = y
         y, expanded_class_weight = self._validate_y_class_weight(y, sample_weight)
 
         if getattr(y, "dtype", None) != np.float64 or not y.flags.contiguous:
@@ -465,7 +468,7 @@ class BaseForest(
 
             if callable(self.oob_score):
                 self._set_oob_score_and_attributes(
-                    X, y, scoring_function=self.oob_score
+                    X, y_oob, scoring_function=self.oob_score
                 )
             else:
                 self._set_oob_score_and_attributes(X, y)
@@ -741,12 +744,16 @@ class ForestClassifier(ClassifierMixin, BaseForest, metaclass=ABCMeta):
             # drop the n_outputs axis if there is a single output
             self.oob_decision_function_ = self.oob_decision_function_.squeeze(axis=-1)
 
+        indices = np.argmax(self.oob_decision_function_, axis=1)
         if scoring_function is None:
-            scoring_function = accuracy_score
-
-        self.oob_score_ = scoring_function(
-            y, np.argmax(self.oob_decision_function_, axis=1)
-        )
+            self.oob_score_ = accuracy_score(y, indices)
+        elif self.n_outputs_ == 1:
+            self.oob_score_ = scoring_function(y[:, 0], self.classes_[0][indices])
+        else:
+            y_pred = np.column_stack(
+                [classes[indices[:, k]] for k, classes in enumerate(self.classes_)]
+            )
+            self.oob_score_ = scoring_function(y, y_pred)
 
     def _validate_y_class_weight(self, y, sample_weight):
         y_original = np.copy(y)
@@ -1064,6 +1071,7 @@ class ForestRegressor(RegressorMixin, BaseForest, metaclass=ABCMeta):
         if self.oob_prediction_.shape[-1] == 1:
             # drop the n_outputs axis if there is a single output
             self.oob_prediction_ = self.oob_prediction_.squeeze(axis=-1)
+            y = y[:, 0]
 
         if scoring_function is None:
             scoring_function = r2_score
