@@ -1631,6 +1631,9 @@ def permutation_test_score(
     X, y, groups = indexable(X, y, groups)
 
     cv = check_cv(cv, y, classifier=is_classifier(estimator))
+    # The default scorer holds a reference to the estimator. Clone before
+    # creating it because fitted attributes may not be picklable.
+    estimator = clone(estimator)
     scorer = check_scoring(estimator, scoring=scoring)
     random_state = check_random_state(random_state)
 
@@ -1687,10 +1690,8 @@ def permutation_test_score(
             }
         )
 
-    # We clone the estimator to make sure that all the folds are
-    # independent, and that it is pickle-able.
     score = _permutation_test_score(
-        clone(estimator),
+        estimator,
         X,
         y,
         cv,
@@ -1701,7 +1702,7 @@ def permutation_test_score(
     )
     permutation_scores = Parallel(n_jobs=n_jobs, verbose=verbose)(
         delayed(_permutation_test_score)(
-            clone(estimator),
+            estimator,
             X,
             _shuffle(y, groups, random_state),
             cv,
@@ -1732,8 +1733,10 @@ def _permutation_test_score(
         X_test, y_test = _safe_split(estimator, X, y, test, train)
         fit_params_train = _check_method_params(X, params=fit_params, indices=train)
         score_params_test = _check_method_params(X, params=score_params, indices=test)
-        estimator.fit(X_train, y_train, **fit_params_train)
-        avg_score.append(scorer(estimator, X_test, y_test, **score_params_test))
+        # A warm-started estimator must not reuse training data from another fold.
+        fold_estimator = clone(estimator)
+        fold_estimator.fit(X_train, y_train, **fit_params_train)
+        avg_score.append(scorer(fold_estimator, X_test, y_test, **score_params_test))
     return np.mean(avg_score)
 
 

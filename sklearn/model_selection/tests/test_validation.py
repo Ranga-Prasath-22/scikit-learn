@@ -5,6 +5,7 @@ import re
 import tempfile
 import warnings
 from functools import partial
+from threading import Lock
 from time import sleep
 
 import numpy as np
@@ -25,7 +26,7 @@ from sklearn.datasets import (
 )
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.dummy import DummyClassifier, DummyRegressor
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.exceptions import FitFailedWarning, UnsetMetadataPassedError
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import (
@@ -931,6 +932,29 @@ def test_permutation_test_score_nan_scores_pvalue():
     n_valid = np.sum(perm_scores >= score)
     assert n_valid > 0
     assert pvalue == (n_valid + 1) / (n_permutations + 1)
+
+
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_permutation_test_score_independent_folds(n_jobs):
+    rng = np.random.RandomState(0)
+    X = rng.normal(size=(100, 5))
+    y = rng.randint(2, size=100)
+    clf = GradientBoostingClassifier(
+        n_estimators=1, max_depth=None, learning_rate=1, random_state=0, warm_start=True
+    ).fit(X, y)
+    # Fitted attributes must not be serialized when dispatching permutations.
+    clf.lock_ = Lock()
+    predictions = clf.predict(X)
+
+    score, scores, _ = permutation_test_score(
+        clf, X, y, n_permutations=3, random_state=0, n_jobs=n_jobs
+    )
+
+    assert_array_equal(clf.predict(X), predictions)
+    assert score == cross_val_score(clf, X, y).mean()
+    rng = np.random.RandomState(0)
+    for actual in scores:
+        assert actual == cross_val_score(clf, X, rng.permutation(y)).mean()
 
 
 def test_permutation_test_score_allow_nans():
